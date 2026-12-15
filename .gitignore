@@ -1,0 +1,7 @@
+/target
+/wasm/target
+/.wrangler
+
+# Generated outputs (default folder name; add custom folder names as needed)
+result/
+*.replacing.pdf

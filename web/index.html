@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF Page Filter + Text Replace</title>
+<style>
+  :root { color-scheme: light dark; --bg:#111317; --panel:#191c22; --border:#2b3039; --text:#e8e9ee; --muted:#9aa0ae; --accent:#5b8cff; --err:#ff6b6b; --ok:#5fd99a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 14px/1.5 system-ui, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p.sub { margin: 0 0 18px; color: var(--muted); }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+  #drop { border: 1px dashed var(--border); border-radius: 10px; padding: 22px; text-align: center; color: var(--muted); cursor: pointer; }
+  #drop.drag { border-color: var(--accent); color: var(--text); }
+  #drop strong { color: var(--text); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  input[type=number], input[type=text] { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; font: inherit; }
+  .row { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-top: 10px; }
+  .row label { flex-direction: row; align-items: center; color: var(--text); }
+  button { background: var(--accent); color: white; border: 0; border-radius: 7px; padding: 9px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.ghost { background: transparent; border: 1px solid var(--border); color: var(--text); font-weight: 400; }
+  #status { color: var(--muted); margin: 6px 0; }
+  #log { white-space: pre-wrap; font: 12px/1.5 ui-monospace, Consolas, monospace; color: #c7ccd6; background: #0c0e12; border: 1px solid var(--border); border-radius: 8px; padding: 10px; min-height: 60px; max-height: 340px; overflow: auto; margin: 0; }
+  .files { list-style: none; margin: 0; padding: 0; }
+  .files li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 2px; border-bottom: 1px solid var(--border); }
+  .files li:last-child { border-bottom: 0; }
+  .files span { color: var(--muted); }
+  #dl { margin-top: 10px; display: none; flex-wrap: wrap; gap: 8px; align-items: center; }
+  #dl.visible { display: flex; }
+  .warn { color: var(--err); }
+</style>
+</head>
+<body>
+<main>
+  <h1>PDF Page Filter + Text Replace</h1>
+  <p class="sub">Runs entirely in your browser (WebAssembly). Files never leave this machine.</p>
+
+  <div id="drop" class="card">
+    <strong>Drop PDF files here</strong> or click to choose (several allowed).
+    <input id="file" type="file" accept="application/pdf,.pdf" multiple hidden>
+  </div>
+
+  <div class="card">
+    <div class="grid">
+      <label>Mod<input id="mod" type="number" min="1" value="5"></label>
+      <label>Residue<input id="residue" type="number" min="0" value="1"></label>
+      <label>Prefix (exclude mode)<input id="prefix" type="text" value="no-cover_"></label>
+      <label>Filter suffix (include only)<input id="suffix" type="text" placeholder="appended after _1mod5"></label>
+      <label>Replace suffix (replace only)<input id="replaceSuffix" type="text" placeholder="appended after _replaced"></label>
+      <label>Find (optional)<input id="find" type="text" placeholder="Text to find"></label>
+      <label>Replace with<input id="replace" type="text" placeholder="Replacement (empty = delete)"></label>
+    </div>
+    <div class="row">
+      <label><input id="exclude" type="checkbox"> Remove matching pages</label>
+      <label><input id="ignore" type="checkbox"> Ignore case</label>
+      <label><input id="all" type="checkbox"> Replace every occurrence (not just last per page)</label>
+    </div>
+  </div>
+
+  <div class="card">
+    <ul id="files" class="files"></ul>
+    <div class="row">
+      <button id="run" disabled>Filter / Replace</button>
+      <button id="runReplaceOnly" class="ghost" disabled>Replace text only</button>
+      <button id="clear" class="ghost">Clear files</button>
+    </div>
+    <p id="status">Loading engine…</p>
+    <div id="dl"></div>
+  </div>
+
+  <div class="card"><pre id="log">Ready.</pre></div>
+  <div class="card">
+    <p class="sub" style="margin:0 0 6px">Result name previews (example input <code>book.pdf</code>)</p>
+    <div class="grid">
+      <label>Keep matching pages → <span id="previewKeep"></span></label>
+      <label>Exclude matching pages → <span id="previewExclude"></span></label>
+      <label>Replace text only → <span id="previewReplace"></span></label>
+    </div>
+  </div>
+  <noscript>This tool needs JavaScript and WebAssembly.</noscript>
+</main>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

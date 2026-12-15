@@ -1,0 +1,55 @@
+[package]
+name = "pdf-filter-next"
+version = "1.0.0"
+edition = "2021"
+description = "PDF page filter (page % mod == residue) and text find-and-replace, CLI + GUI + WASM"
+license = "MIT"
+
+[lib]
+name = "pdf_filter_next"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pdf-filter-next"
+path = "src/main.rs"
+
+[[bin]]
+name = "pdf-filter-next-gui"
+path = "src/bin/pdf-filter-gui.rs"
+required-features = ["gui"]
+
+[[bin]]
+name = "pdf-filter-next-wasm"
+path = "src/wasm.rs"
+required-features = ["wasm"]
+
+[features]
+default = []
+gui = ["dep:eframe", "dep:egui", "dep:rfd"]
+wasm = ["dep:wasm-bindgen"]
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+lopdf = "0.48"
+eframe = { version = "0.29", default-features = false, features = ["glow"], optional = true }
+egui = { version = "0.29", optional = true }
+rfd = { version = "0.15", optional = true }
+# WASM / browser entrypoint (feature "wasm"): exports processPdf() to JS.
+wasm-bindgen = { version = "0.2", features = ["serde-serialize"], optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+console_error_panic_hook = "0.1"
+getrandom_v04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+
+[dev-dependencies]
+lopdf = "0.48"
+
+[profile.release]
+opt-level = 3
+
+# Keep dev builds lean on low-RAM machines: incremental compilation and
+# debug info are the two biggest extra memory/disk costs in rustc.
+[profile.dev]
+debug = false
+incremental = false

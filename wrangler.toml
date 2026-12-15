@@ -1,0 +1,6 @@
+name = "pdf-filter-next"
+compatibility_date = "2026-12-15"
+pages_build_output_dir = "web"
+
+# Static site only: no Worker script, no bindings. All PDF processing runs in
+# the visitor's browser via WebAssembly (web/pkg/pdf_filter_next_wasm_bg.wasm).
