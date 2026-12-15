@@ -2,9 +2,13 @@
 //!
 //! Same content-stream scanner as `pdf-filter-rs` (text matrix, CTM, font,
 //! size and fill colour per glyph; synthetic spaces for gaps > 0.18em;
-//! line-end hyphen dropped; ligatures expanded; matched glyph codes
-//! removed from Tj/TJ/'/"; replacement drawn in the closest Base-14 font at
-//! the original matrix, size, Tz/Ts, colour).
+//! line-end hyphen dropped; ligatures expanded; Base-14 advance widths
+//! stand in when a standard font omits `/Widths`). For a match on one
+//! line, every glyph from the match to the end of that line is removed
+//! from Tj/TJ/'/" and the replacement plus the rest of the line is
+//! redrawn sequentially in the closest Base-14 font at the match origin,
+//! original size, Tz/Ts and colour. The replacement keeps its natural
+//! width (never shrunk) and the following text moves right with it.
 //!
 //! Differences that reduce memory:
 //!
@@ -498,6 +502,17 @@ fn parse_simple_widths(doc: &Document, dict: &Dictionary, info: &mut FontInfo) {
             }
         }
     }
+    if info.widths.is_empty() {
+        // No Widths array (reportlab and other producers omit it for the
+        // standard-14 fonts): fall back to the built-in Base-14 metrics.
+        let family = builtin_font_name(&info.base_font);
+        for code in 32u32..=255 {
+            let w = crate::base14_widths::text_width_em(family, &[code as u8]);
+            if w > 0.0 {
+                info.widths.insert(code, w);
+            }
+        }
+    }
     if let Some(Object::Dictionary(fd)) = dict_get(doc, dict, b"FontDescriptor") {
         if let Some(mw) = dict_get(doc, &fd, b"MissingWidth").and_then(|o| as_f64(&o)) {
             info.missing_width = mw;
@@ -620,6 +635,7 @@ fn parse_font(doc: &Document, font_dict: &Dictionary) -> FontInfo {
         .and_then(|o| as_name(&o))
         .map(|n| String::from_utf8_lossy(&n).into_owned())
         .unwrap_or_default();
+    info.base_font = strip_subset_prefix(&basefont);
 
     // Widths source: the font dict itself, or the CID descendant.
     let mut widths_dict: Dictionary = font_dict.clone();
@@ -722,7 +738,9 @@ struct Token {
     ch: char,
     code: Option<usize>,
     removed: bool,
+    #[allow(dead_code)]
     x: f64,
+    #[allow(dead_code)]
     y: f64,
     eff_size: f64,
     font_size: f64,
@@ -1330,38 +1348,52 @@ fn apply_deletions(
                 }
             }
         }
-        let kept_string: Vec<bool> = arr
-            .iter()
-            .enumerate()
-            .map(|(ei, elem)| match as_bytes(elem) {
-                Some(bytes) => {
-                    let ranges = elem_ranges.get(&ei).cloned().unwrap_or_default();
-                    !trimmed_bytes(&bytes, &ranges).is_empty()
-                }
-                None => false,
-            })
-            .collect();
-        let last_kept = kept_string.iter().rposition(|&k| k);
+        // Strings that become empty are dropped together with the numeric
+        // adjustments that surrounded them: a TJ number is either kerning
+        // after the previous string or a gap before the next string, so
+        // keeping a number next to a dropped string would shift the
+        // remaining text (Word puts e.g. "-25(2025)" after "(Juli )").
         let mut new_arr: Vec<Object> = Vec::new();
-        let mut seen_kept = false;
+        let mut pending_numbers: Vec<Object> = Vec::new();
         for (ei, elem) in arr.iter().enumerate() {
             if let Some(bytes) = as_bytes(elem) {
-                if kept_string[ei] {
-                    seen_kept = true;
-                    let ranges = elem_ranges.get(&ei).cloned().unwrap_or_default();
-                    new_arr.push(Object::String(
-                        trimmed_bytes(&bytes, &ranges),
-                        StringFormat::Literal,
-                    ));
+                let ranges = elem_ranges.get(&ei).cloned().unwrap_or_default();
+                let trimmed = trimmed_bytes(&bytes, &ranges);
+                if trimmed.is_empty() {
+                    // Drop the numbers that led up to this removed string.
+                    pending_numbers.clear();
+                } else {
+                    new_arr.append(&mut pending_numbers);
+                    new_arr.push(Object::String(trimmed, StringFormat::Literal));
                 }
             } else if as_f64(elem).is_some() {
-                let later_kept = last_kept.map(|lk| ei < lk).unwrap_or(false);
-                if seen_kept && later_kept {
-                    new_arr.push(elem.clone());
-                }
+                // Hold until we know whether the following string survives.
+                pending_numbers.push(elem.clone());
             } else {
+                new_arr.append(&mut pending_numbers);
                 new_arr.push(elem.clone());
             }
+        }
+        // Trailing numbers after the last string are trailing kerning of the
+        // last kept string: keep them only if the last string survived.
+        let last_kept_is_string = arr
+            .iter()
+            .rev()
+            .find(|e| as_bytes(e).is_some() || as_f64(e).is_none())
+            .map(|e| matches!(e, Object::String(..) | Object::Name(_)))
+            .unwrap_or(false);
+        let last_string_survived = arr
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(ei, e)| as_bytes(e).map(|b| {
+                let ranges = elem_ranges.get(&ei).cloned().unwrap_or_default();
+                trimmed_bytes(&b, &ranges)
+            }))
+            .map(|b| !b.is_empty())
+            .unwrap_or(false);
+        if last_kept_is_string && last_string_survived {
+            new_arr.append(&mut pending_numbers);
         }
         op.operands[0] = Object::Array(new_arr);
     }
@@ -1479,6 +1511,89 @@ fn ensure_base14_font(
 /// Replace occurrences inside an already-loaded document, in place.
 /// Does not save: the caller can filter the same document and save once
 /// (this is what removes the `.replacing.pdf` intermediate).
+#[derive(Clone, PartialEq)]
+struct RunStyle {
+    base_font: String,
+    size: f64,
+    tz: f64,
+    rise: f64,
+    color: String,
+}
+
+struct DrawRun {
+    matrix: Matrix,
+    style: RunStyle,
+    bytes: Vec<u8>,
+}
+
+fn token_style(tok: &Token, fonts: &HashMap<Vec<u8>, FontInfo>) -> RunStyle {
+    let base_font = tok
+        .font_res
+        .as_ref()
+        .and_then(|n| fonts.get(n))
+        .map(|f| builtin_font_name(&f.base_font).to_string())
+        .unwrap_or_else(|| "Helvetica".to_string());
+    RunStyle {
+        base_font,
+        size: if tok.font_size > 0.0 {
+            tok.font_size
+        } else {
+            tok.eff_size
+        },
+        tz: tok.tz,
+        rise: tok.rise,
+        color: tok.color.clone(),
+    }
+}
+
+fn run_advance(style: &RunStyle, bytes: &[u8]) -> f64 {
+    crate::base14_widths::text_width_em(&style.base_font, bytes) / 1000.0
+        * style.size
+        * (style.tz / 100.0)
+}
+
+fn flush_current(
+    current: &mut Option<(RunStyle, Vec<u8>)>,
+    base_matrix: &Matrix,
+    pen: &mut f64,
+    runs: &mut Vec<DrawRun>,
+) {
+    if let Some((style, bytes)) = current.take() {
+        if !bytes.is_empty() {
+            let advance = run_advance(&style, &bytes);
+            let matrix = compose(base_matrix, &[1.0, 0.0, 0.0, 1.0, *pen, 0.0]);
+            runs.push(DrawRun {
+                matrix,
+                style,
+                bytes,
+            });
+            *pen += advance;
+        }
+    }
+}
+
+fn push_run_bytes(
+    current: &mut Option<(RunStyle, Vec<u8>)>,
+    style: &RunStyle,
+    bytes: &[u8],
+    base_matrix: &Matrix,
+    pen: &mut f64,
+    runs: &mut Vec<DrawRun>,
+) {
+    if bytes.is_empty() {
+        return;
+    }
+    if let Some((cur_style, _)) = current.as_ref() {
+        if cur_style != style {
+            flush_current(current, base_matrix, pen, runs);
+        }
+    }
+    match current {
+        Some((_, buf)) => buf.extend_from_slice(bytes),
+        None => *current = Some((style.clone(), bytes.to_vec())),
+    }
+}
+
 pub fn replace_in_document(
     doc: &mut Document,
     find_text: &str,
@@ -1521,55 +1636,178 @@ pub fn replace_in_document(
             occurrences = occurrences.split_off(occurrences.len() - 1);
         }
 
+        // Group tokens into lines (the scanner emits a synthetic '\n'
+        // token between lines).
+        let mut lines: Vec<(usize, usize)> = Vec::new();
+        let mut token_line: Vec<Option<usize>> = vec![None; tokens.len()];
+        let mut line_start = 0usize;
+        for (i, tok) in tokens.iter().enumerate() {
+            if tok.ch == '\n' && tok.code.is_none() {
+                if line_start < i {
+                    let li = lines.len();
+                    for slot in token_line.iter_mut().take(i).skip(line_start) {
+                        *slot = Some(li);
+                    }
+                    lines.push((line_start, i));
+                }
+                line_start = i + 1;
+            }
+        }
+        if line_start < tokens.len() {
+            let li = lines.len();
+            for slot in token_line.iter_mut().take(tokens.len()).skip(line_start) {
+                *slot = Some(li);
+            }
+            lines.push((line_start, tokens.len()));
+        }
+
+        // Occurrences confined to one line are handled by deleting the rest
+        // of that line from the match onwards and redrawing it (replacement
+        // + the surviving remainder) sequentially from the match origin.
+        // That moves the following text along with a longer replacement
+        // instead of overlapping it, without shrinking the replacement.
+        let mut line_occs: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut cross_occs: Vec<usize> = Vec::new();
+        for (oi, occ) in occurrences.iter().enumerate() {
+            let (Some(&first_ti), Some(&last_ti)) = (occ.first(), occ.last()) else {
+                continue;
+            };
+            match (token_line.get(first_ti).copied().flatten(), token_line.get(last_ti).copied().flatten()) {
+                (Some(l1), Some(l2)) if l1 == l2 => {
+                    line_occs.entry(l1).or_default().push(oi);
+                }
+                _ => cross_occs.push(oi),
+            }
+        }
+
         let mut delete: HashSet<usize> = HashSet::new();
-        for occ in &occurrences {
+        let mut runs: Vec<DrawRun> = Vec::new();
+
+        for (&li, occ_ids) in &line_occs {
+            let (line_from, line_to) = lines[li];
+            let mut occ_ids = occ_ids.clone();
+            occ_ids.sort_by_key(|&oi| occurrences[oi].first().copied().unwrap_or(usize::MAX));
+
+            let Some(&first_oi) = occ_ids.first() else {
+                continue;
+            };
+            let Some(&first_ti) = occurrences[first_oi].first() else {
+                continue;
+            };
+            if first_ti < line_from || first_ti >= line_to {
+                continue;
+            }
+            // Delete every glyph from the first match to the end of the line.
+            for tok in &tokens[first_ti..line_to] {
+                if let Some(ci) = tok.code {
+                    delete.insert(ci);
+                }
+            }
+
+            let base_matrix = tokens[first_ti].matrix;
+            let mut pen = 0.0f64;
+            let mut current: Option<(RunStyle, Vec<u8>)> = None;
+
+            let mut cursor = first_ti;
+            for &oi in &occ_ids {
+                let occ = &occurrences[oi];
+                let (Some(&occ_first), Some(&occ_last)) = (occ.first(), occ.last()) else {
+                    continue;
+                };
+                let occ_end = (occ_last + 1).min(line_to);
+                if occ_first > cursor {
+                    for tok in &tokens[cursor..occ_first] {
+                        if tok.removed || tok.ch == '\n' {
+                            continue;
+                        }
+                        let style = token_style(tok, &fonts);
+                        push_run_bytes(
+                            &mut current,
+                            &style,
+                            &[winansi_byte(tok.ch)],
+                            &base_matrix,
+                            &mut pen,
+                            &mut runs,
+                        );
+                    }
+                }
+                if !replacement_bytes.is_empty() && occ_first < tokens.len() {
+                    let style = token_style(&tokens[occ_first], &fonts);
+                    push_run_bytes(
+                        &mut current,
+                        &style,
+                        &replacement_bytes,
+                        &base_matrix,
+                        &mut pen,
+                        &mut runs,
+                    );
+                }
+                flush_current(&mut current, &base_matrix, &mut pen, &mut runs);
+                cursor = occ_end.max(cursor);
+            }
+            if cursor < line_to {
+                for tok in &tokens[cursor..line_to] {
+                    if tok.removed || tok.ch == '\n' {
+                        continue;
+                    }
+                    let style = token_style(tok, &fonts);
+                    push_run_bytes(
+                        &mut current,
+                        &style,
+                        &[winansi_byte(tok.ch)],
+                        &base_matrix,
+                        &mut pen,
+                        &mut runs,
+                    );
+                }
+            }
+            flush_current(&mut current, &base_matrix, &mut pen, &mut runs);
+        }
+
+        // Multi-line matches: keep the old per-match behaviour (delete the
+        // matched glyphs, draw the replacement at the first glyph origin).
+        for &oi in &cross_occs {
+            let occ = &occurrences[oi];
             for &ti in occ {
                 if let Some(ci) = tokens[ti].code {
                     delete.insert(ci);
                 }
             }
+            if !replacement_bytes.is_empty() {
+                if let Some(&first_ti) = occ.iter().find(|&&ti| tokens[ti].code.is_some()) {
+                    runs.push(DrawRun {
+                        matrix: tokens[first_ti].matrix,
+                        style: token_style(&tokens[first_ti], &fonts),
+                        bytes: replacement_bytes.clone(),
+                    });
+                }
+            }
         }
 
-        // Draw jobs from the first real glyph token of each occurrence.
-        #[allow(clippy::type_complexity)]
-        let jobs: Vec<(Token, String)> = occurrences
-            .iter()
-            .filter_map(|occ| {
-                occ.iter()
-                    .find(|&&ti| tokens[ti].code.is_some())
-                    .map(|&ti| {
-                        let tok = &tokens[ti];
-                        let orig_base = tok
-                            .font_res
-                            .as_ref()
-                            .and_then(|n| fonts.get(n))
-                            .map(|f| f.base_font.clone())
-                            .unwrap_or_default();
-                        (tok.clone(), builtin_font_name(&orig_base).to_string())
-                    })
-            })
-            .collect();
-
-        total_replaced += jobs.len();
+        total_replaced += occurrences.len();
 
         apply_deletions(&mut content.operations, &codes, &delete);
         let encoded = Content::encode(&content).map_err(|e| format!("{e}"))?;
         doc.change_page_content(page_id, encoded)
             .map_err(|e| format!("{e}"))?;
 
-        if !replacement_bytes.is_empty() {
+        if !runs.is_empty() {
             let mut overlay: Vec<u8> = Vec::new();
-            for (tok, base_font) in &jobs {
-                let res_name = ensure_base14_font(doc, page_id, base_font)?;
-                let size = if tok.font_size > 0.0 {
-                    tok.font_size
-                } else {
-                    tok.eff_size
+            let mut font_cache: HashMap<String, Vec<u8>> = HashMap::new();
+            for run in &runs {
+                let res_name = match font_cache.get(&run.style.base_font) {
+                    Some(name) => name.clone(),
+                    None => {
+                        let name =
+                            ensure_base14_font(doc, page_id, &run.style.base_font)?;
+                        font_cache.insert(run.style.base_font.clone(), name.clone());
+                        name
+                    }
                 };
                 overlay.extend_from_slice(b"q\n");
-                overlay.extend_from_slice(tok.color.as_bytes());
+                overlay.extend_from_slice(run.style.color.as_bytes());
                 overlay.extend_from_slice(b"\n");
-                let m = tok.matrix;
+                let m = run.matrix;
                 overlay.extend_from_slice(
                     format!(
                         "{} {} {} {} {} {} cm\n",
@@ -1584,15 +1822,20 @@ pub fn replace_in_document(
                 );
                 overlay.extend_from_slice(b"BT\n/");
                 overlay.extend_from_slice(&res_name);
-                overlay.extend_from_slice(format!(" {} Tf\n", fmt_num(size)).as_bytes());
-                if tok.tz != 100.0 {
-                    overlay.extend_from_slice(format!("{} Tz\n", fmt_num(tok.tz)).as_bytes());
+                overlay.extend_from_slice(
+                    format!(" {} Tf\n", fmt_num(run.style.size)).as_bytes(),
+                );
+                if (run.style.tz - 100.0).abs() > 0.05 {
+                    overlay
+                        .extend_from_slice(format!("{} Tz\n", fmt_num(run.style.tz)).as_bytes());
                 }
-                if tok.rise != 0.0 {
-                    overlay.extend_from_slice(format!("{} Ts\n", fmt_num(tok.rise)).as_bytes());
+                if run.style.rise != 0.0 {
+                    overlay.extend_from_slice(
+                        format!("{} Ts\n", fmt_num(run.style.rise)).as_bytes(),
+                    );
                 }
                 overlay.push(b'(');
-                overlay.extend_from_slice(&escape_literal(&replacement_bytes));
+                overlay.extend_from_slice(&escape_literal(&run.bytes));
                 overlay.extend_from_slice(b") Tj\nET\nQ\n");
             }
             if !overlay.is_empty() {

@@ -15,7 +15,14 @@ defaults, GUI and output naming.
   `.replacing.pdf` intermediate.
 - `replace.rs`: `replace_in_document(&mut Document, ...) -> Result<usize, String>`
   is the in-place entry point; `replace_text(...)` loads, replaces, saves
-  via `engine::save_document_via_temp`.
+  via `engine::save_document_via_temp`. Replacement keeps natural width
+  and is never shrunk/horizontally compressed (user requirement). For
+  single-line matches it deletes the rest of that line from the match
+  onwards and redraws replacement + remainder sequentially at the match
+  origin, so following text moves with a longer replacement instead of
+  overlapping. Fonts without `/Widths` (standard Base-14) fall back to
+  `base14_widths.rs` metrics when scanning; without that, TJ glyph
+  positions drift and the overlay lands in the wrong spot.
 - `cli.rs` and `gui.rs` are unchanged from `pdf-filter-rs` apart from
   crate/bin names.
 

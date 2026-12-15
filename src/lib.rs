@@ -7,6 +7,7 @@
 //! setting (mod, residue, prefix, suffix, output folder, replaced
 //! label) is configurable; the constants below are only the defaults.
 
+pub mod base14_widths;
 pub mod cli;
 pub mod engine;
 #[cfg(feature = "gui")]

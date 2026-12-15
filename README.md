@@ -49,9 +49,12 @@ Same usage as the original Rust version: `pdf-filter-next input.pdf`,
 ## Limitations
 
 Same as `pdf-filter-rs`: replacement uses Base-14 fonts at the original
-size and natural width, does not resize underline graphics/annotations,
-cannot match CID fonts without ToUnicode, and replacement text is
-WinAnsi-only.
+size and natural width (never shrunk or horizontally compressed). For a
+single-line match, the rest of that line is redrawn after the
+replacement, so following text moves right with a longer replacement
+instead of overlapping it. Does not resize underline
+graphics/annotations, cannot match CID fonts without ToUnicode, and
+replacement text is WinAnsi-only.
 
 ## Browser version (WASM) — live at https://pdf-filter-next.pages.dev/
 
