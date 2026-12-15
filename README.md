@@ -2,8 +2,9 @@
 
 ![Rust](https://img.shields.io/badge/Rust-2021-orange)
 ![License](https://img.shields.io/badge/License-MIT-green)
+[![Live web app](https://img.shields.io/badge/Live%20web%20app-pdf--filter--next.pages.dev-blue)](https://pdf-filter-next.pages.dev/)
 
-**Try it in the browser:** https://pdf-filter-next.pages.dev/ — runs the
+**▶ Try it in the browser:** [**pdf-filter-next.pages.dev**](https://pdf-filter-next.pages.dev/) — runs the
 Rust engine via WebAssembly entirely on the visitor's machine (no upload).
 
 A lower-memory rewrite of `pdf-filter-rs`. Same CLI flags, GUI, defaults,
