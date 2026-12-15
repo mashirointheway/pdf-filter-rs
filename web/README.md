@@ -68,7 +68,11 @@ WASM export: `defaultOutputName(inputName, mod, remainder, exclude, keepSuffix, 
 cd wasm
 cargo build --target wasm32-unknown-unknown --release
 wasm-bindgen --target web --no-typescript --out-dir ..\web\pkg target\wasm32-unknown-unknown\release\pdf_filter_next_wasm.wasm
+powershell -ExecutionPolicy Bypass -File ..\web\package_wasm.ps1
 ```
+
+`package_wasm.ps1` renames the wasm/js with a content hash and updates
+`app.js` so browsers cannot keep an old immutable-cached build.
 
 (Requires the `wasm32-unknown-unknown` target and `wasm-bindgen-cli` 0.2.130,
 matching the `wasm-bindgen` dependency. `cargo update -p aes --precise 0.9.0`

@@ -1,4 +1,4 @@
-import init, { processPdf, defaultOutputName } from './pkg/pdf_filter_next_wasm.js';
+﻿import init, { processPdf, defaultOutputName } from './pkg/pdf_filter_next_wasm.df34adaa23.js';
 
 const $ = (id) => document.getElementById(id);
 const state = { files: [], busy: false, outFiles: [], saveDir: null };
@@ -6,7 +6,7 @@ let engineReady = false;
 
 // --- engine loading -------------------------------------------------------
 async function loadEngine() {
-  $('status').textContent = 'Loading engine…';
+  $('status').textContent = 'Loading engineâ€¦';
   $('status').classList.remove('warn');
   try {
     await init();
@@ -97,9 +97,9 @@ function renderPreviews() {
   const excEl = $('previewExclude');
   const repEl = $('previewReplace');
   if (!ok) {
-    keepEl.textContent = '—';
-    excEl.textContent = '—';
-    repEl.textContent = '—';
+    keepEl.textContent = 'â€”';
+    excEl.textContent = 'â€”';
+    repEl.textContent = 'â€”';
     return;
   }
   const stem = 'book';
@@ -131,7 +131,7 @@ async function run(replaceOnly) {
   state.busy = true;
   $('run').disabled = $('runReplaceOnly').disabled = true;
   $('status').classList.remove('warn');
-  $('status').textContent = 'Processing ' + state.files.length + ' file(s)…';
+  $('status').textContent = 'Processing ' + state.files.length + ' file(s)â€¦';
   await new Promise((r) => setTimeout(r, 0));
 
   let logText = '';
@@ -212,7 +212,7 @@ function renderDownloads() {
     zipBtn.textContent = 'Download all (' + state.outFiles.length + ') as .zip';
     zipBtn.onclick = async () => {
       zipBtn.disabled = true;
-      zipBtn.textContent = 'Zipping…';
+      zipBtn.textContent = 'Zippingâ€¦';
       try {
         const zip = await buildZip(state.outFiles);
         downloadBlob('pdf-filter-next.zip', zip);
@@ -232,7 +232,7 @@ function renderDownloads() {
   if (fsa) {
     const dirBtn = document.createElement('button');
     dirBtn.className = 'ghost';
-    dirBtn.textContent = state.saveDir ? 'Change save folder…' : 'Save to a folder…';
+    dirBtn.textContent = state.saveDir ? 'Change save folderâ€¦' : 'Save to a folderâ€¦';
     dirBtn.onclick = async () => {
       try {
         const dir = await window.showDirectoryPicker({ mode: 'readwrite' });
@@ -240,7 +240,7 @@ function renderDownloads() {
         for (const item of state.outFiles) await writeBlob(dir, item.name, item.blob);
         hint.textContent = 'Saved ' + state.outFiles.length + ' file(s) to "' + dir.name + '". Click a name or "Download all" to also get a download copy.';
         hint.style.color = 'var(--ok)';
-        dirBtn.textContent = 'Change save folder…';
+        dirBtn.textContent = 'Change save folderâ€¦';
       } catch (err) {
         if (err && err.name !== 'AbortError') { hint.textContent = 'Could not save to folder: ' + (err.message || err); hint.style.color = 'var(--err)'; }
       }
@@ -249,7 +249,7 @@ function renderDownloads() {
   }
 
   hint.textContent = fsa
-    ? 'Click a name to download one file, or use "Save to a folder…" to pick a folder once. Downloads go to your browser\'s download folder.'
+    ? 'Click a name to download one file, or use "Save to a folderâ€¦" to pick a folder once. Downloads go to your browser\'s download folder.'
     : 'Click a name to download it, or "Download all" to get one .zip with every result. Downloads go to your browser\'s download folder.';
 }
 

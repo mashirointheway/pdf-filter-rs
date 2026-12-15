@@ -1,11 +1,11 @@
-/**
+﻿/**
  * Default result file name for a given input file name (same naming as
  * the CLI).
  *
- * * keep mode: `<stem>_<remainder>mod<mod><suffix>.pdf` — the user's
+ * * keep mode: `<stem>_<remainder>mod<mod><suffix>.pdf` â€” the user's
  *   `suffix` is appended after the dynamic `_<residue>mod<mod>` part; an
  *   empty string keeps just `_<residue>mod<mod>`.
- * * exclude mode: `<prefix><stem>_<remainder>mod<mod>.pdf` — the filter
+ * * exclude mode: `<prefix><stem>_<remainder>mod<mod>.pdf` â€” the filter
  *   suffix is NOT used here.
  * * replace-only: `<stem><replaced_label><replaced_suffix>.pdf`.
  * @param {string} input_name
@@ -61,7 +61,7 @@ export function defaultOutputName(input_name, mod_, remainder, exclude, keep_suf
  *
  * * `replace_only = false` (default): keep pages where `page % mod == residue`
  *   (or remove them when `exclude_matched`), optionally replacing `find`
- *   with `replace` first — one load, one save.
+ *   with `replace` first â€” one load, one save.
  * * `replace_only = true`: only replace text, keep all pages.
  *
  * Returns an object:
@@ -401,7 +401,7 @@ async function __wbg_init_once(module_or_path) {
     }
 
     if (module_or_path === undefined) {
-        module_or_path = new URL('pdf_filter_next_wasm_bg.wasm', import.meta.url);
+        module_or_path = new URL('pdf_filter_next_wasm_bg.df34adaa23.wasm', import.meta.url);
     }
     const imports = __wbg_get_imports();
 

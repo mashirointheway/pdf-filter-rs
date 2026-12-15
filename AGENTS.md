@@ -59,7 +59,12 @@ defaults, GUI and output naming.
 cd wasm
 cargo build --target wasm32-unknown-unknown --release
 wasm-bindgen --target web --no-typescript --out-dir ..\web\pkg target\wasm32-unknown-unknown\release\pdf_filter_next_wasm.wasm
+powershell -ExecutionPolicy Bypass -File ..\web\package_wasm.ps1
 ```
+
+`package_wasm.ps1` content-hashes the wasm/js filenames and rewrites the
+`app.js` import; `web/_headers` marks `/pkg/*` immutable, so a new build
+must always go through the script (otherwise browsers keep the old wasm).
 
 ## Setup / run / verify
 
